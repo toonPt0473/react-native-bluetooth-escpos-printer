@@ -351,6 +351,146 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
         }
     }
 
+    @ReactMethod
+    public void printPicZPL(String base64encodeStr, @Nullable ReadableMap options, final Promise promise) {
+        try {
+            int width = 0;
+            int x = 0;
+            int y = 0;
+
+            if(options != null) {
+                width = options.hasKey("width") ? options.getInt("width") : 0;
+                x = options.hasKey("x") ? options.getInt("x") : 0;
+                y = options.hasKey("y") ? options.getInt("y") : 0;
+            }
+
+            byte[] bytes = Base64.decode(base64encodeStr, Base64.DEFAULT);
+            Bitmap mBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+
+            if (mBitmap == null) {
+                promise.reject("INVALID_IMAGE", "Failed to decode base64 image");
+                return;
+            }
+
+            // Resize bitmap if width is specified
+            if (width > 0 && mBitmap.getWidth() != width) {
+                int height = (int) ((float) width / mBitmap.getWidth() * mBitmap.getHeight());
+                mBitmap = Bitmap.createScaledBitmap(mBitmap, width, height, true);
+            }
+
+            // Convert bitmap to ZPL hex format
+            String zplCommand = convertBitmapToZplCommand(mBitmap, x, y);
+
+            // Send ZPL command to printer
+            if (sendDataByte(zplCommand.getBytes("UTF-8"))) {
+                promise.resolve(null);
+            } else {
+                promise.reject("COMMAND_NOT_SEND", "Failed to send ZPL command to printer");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error in printPicZPL", e);
+            promise.reject("PRINT_ERROR", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Convert Bitmap to ZPL hex string format
+     * @param bitmap The bitmap to convert
+     * @param x X position on label
+     * @param y Y position on label
+     * @return ZPL command string
+     */
+    private String convertBitmapToZplCommand(Bitmap bitmap, int x, int y) {
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+
+        // Convert to monochrome (black & white)
+        Bitmap monochromeBitmap = convertToMonochrome(bitmap);
+
+        // Convert bitmap pixels to hexadecimal string
+        StringBuilder hexData = new StringBuilder();
+        int bytesPerRow = (width + 7) / 8; // Round up to nearest byte
+
+        for (int h = 0; h < height; h++) {
+            StringBuilder rowHex = new StringBuilder();
+            int byteValue = 0;
+            int bitPosition = 7;
+
+            for (int w = 0; w < width; w++) {
+                int pixel = monochromeBitmap.getPixel(w, h);
+                // Get red channel (since it's monochrome, all channels are the same)
+                int red = (pixel >> 16) & 0xFF;
+
+                // 0 = black (print), 1 = white (no print) in ZPL
+                if (red < 128) { // Black pixel
+                    byteValue |= (1 << bitPosition);
+                }
+
+                bitPosition--;
+
+                if (bitPosition < 0 || w == width - 1) {
+                    rowHex.append(String.format("%02X", byteValue));
+                    byteValue = 0;
+                    bitPosition = 7;
+                }
+            }
+
+            hexData.append(rowHex);
+        }
+
+        // Calculate total bytes
+        int totalBytes = bytesPerRow * height;
+
+        // Build ZPL command
+        // ^XA = Start format
+        // ^FO = Field Origin (position)
+        // ^GFA = Graphic Field ASCII (compressed hex image)
+        // ^XZ = End format
+        StringBuilder zplCommand = new StringBuilder();
+        zplCommand.append("^XA\n");
+        zplCommand.append(String.format("^FO%d,%d\n", x, y));
+        zplCommand.append(String.format("^GFA,%d,%d,%d,\n", totalBytes, totalBytes, bytesPerRow));
+        zplCommand.append(hexData.toString());
+        zplCommand.append("\n^XZ\n");
+
+        return zplCommand.toString();
+    }
+
+    /**
+     * Convert a color bitmap to monochrome (black & white)
+     * @param bitmap Source bitmap
+     * @return Monochrome bitmap
+     */
+    private Bitmap convertToMonochrome(Bitmap bitmap) {
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+
+        Bitmap monochrome = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int pixel = bitmap.getPixel(x, y);
+
+                // Extract RGB values
+                int red = (pixel >> 16) & 0xFF;
+                int green = (pixel >> 8) & 0xFF;
+                int blue = pixel & 0xFF;
+
+                // Calculate grayscale value
+                int gray = (int) (0.299 * red + 0.587 * green + 0.114 * blue);
+
+                // Apply threshold (dithering could be added here for better quality)
+                int bw = gray < 128 ? 0 : 255;
+
+                // Set pixel to black or white
+                int monoPixel = (0xFF << 24) | (bw << 16) | (bw << 8) | bw;
+                monochrome.setPixel(x, y, monoPixel);
+            }
+        }
+
+        return monochrome;
+    }
+
 
     @ReactMethod
     public void selfTest(@Nullable Callback cb) {
