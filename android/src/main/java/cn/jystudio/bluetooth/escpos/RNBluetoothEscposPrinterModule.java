@@ -357,11 +357,22 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
             int width = 0;
             int x = 0;
             int y = 0;
+            int threshold = 128;
+            int topPadding = 0;
+            int bottomPadding = 0;
 
             if(options != null) {
                 width = options.hasKey("width") ? options.getInt("width") : 0;
                 x = options.hasKey("x") ? options.getInt("x") : 0;
                 y = options.hasKey("y") ? options.getInt("y") : 0;
+                threshold = options.hasKey("threshold") ? options.getInt("threshold") : 128;
+                topPadding = options.hasKey("topPadding") ? options.getInt("topPadding") : 0;
+                bottomPadding = options.hasKey("bottomPadding") ? options.getInt("bottomPadding") : 0;
+            }
+
+            // Validate threshold (0-255)
+            if (threshold < 0 || threshold > 255) {
+                threshold = 128;
             }
 
             byte[] bytes = Base64.decode(base64encodeStr, Base64.DEFAULT);
@@ -372,14 +383,19 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
                 return;
             }
 
+            Log.d(TAG, "Original bitmap size: " + mBitmap.getWidth() + "x" + mBitmap.getHeight());
+
             // Resize bitmap if width is specified
             if (width > 0 && mBitmap.getWidth() != width) {
                 int height = (int) ((float) width / mBitmap.getWidth() * mBitmap.getHeight());
                 mBitmap = Bitmap.createScaledBitmap(mBitmap, width, height, true);
+                Log.d(TAG, "Resized bitmap to: " + mBitmap.getWidth() + "x" + mBitmap.getHeight());
             }
 
-            // Convert bitmap to ZPL hex format
-            String zplCommand = convertBitmapToZplCommand(mBitmap, x, y);
+            // Convert bitmap to ZPL hex format with padding
+            String zplCommand = convertBitmapToZplCommand(mBitmap, x, y, threshold, topPadding, bottomPadding);
+
+            Log.d(TAG, "ZPL command length: " + zplCommand.length());
 
             // Send ZPL command to printer
             if (sendDataByte(zplCommand.getBytes("UTF-8"))) {
@@ -398,14 +414,17 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
      * @param bitmap The bitmap to convert
      * @param x X position on label
      * @param y Y position on label
+     * @param threshold Threshold for black/white conversion (0-255)
+     * @param topPadding Top padding in dots
+     * @param bottomPadding Bottom padding in dots
      * @return ZPL command string
      */
-    private String convertBitmapToZplCommand(Bitmap bitmap, int x, int y) {
+    private String convertBitmapToZplCommand(Bitmap bitmap, int x, int y, int threshold, int topPadding, int bottomPadding) {
         int width = bitmap.getWidth();
         int height = bitmap.getHeight();
 
         // Convert to monochrome (black & white)
-        Bitmap monochromeBitmap = convertToMonochrome(bitmap);
+        Bitmap monochromeBitmap = convertToMonochrome(bitmap, threshold);
 
         // Convert bitmap pixels to hexadecimal string
         StringBuilder hexData = new StringBuilder();
@@ -441,17 +460,26 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
         // Calculate total bytes
         int totalBytes = bytesPerRow * height;
 
+        // Calculate label length (image height + paddings)
+        int labelLength = height + topPadding + bottomPadding;
+        int actualY = y + topPadding;
+
         // Build ZPL command
         // ^XA = Start format
+        // ^LL = Label Length (sets dynamic label length)
         // ^FO = Field Origin (position)
         // ^GFA = Graphic Field ASCII (compressed hex image)
         // ^XZ = End format
         StringBuilder zplCommand = new StringBuilder();
         zplCommand.append("^XA\n");
-        zplCommand.append(String.format("^FO%d,%d\n", x, y));
+        zplCommand.append(String.format("^LL%d\n", labelLength)); // Set label length dynamically
+        zplCommand.append(String.format("^FO%d,%d\n", x, actualY));
         zplCommand.append(String.format("^GFA,%d,%d,%d,\n", totalBytes, totalBytes, bytesPerRow));
         zplCommand.append(hexData.toString());
         zplCommand.append("\n^XZ\n");
+
+        Log.d(TAG, String.format("Image: %dx%d, BytesPerRow: %d, TotalBytes: %d, LabelLength: %d",
+                                  width, height, bytesPerRow, totalBytes, labelLength));
 
         return zplCommand.toString();
     }
@@ -459,9 +487,10 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
     /**
      * Convert a color bitmap to monochrome (black & white)
      * @param bitmap Source bitmap
+     * @param threshold Threshold value (0-255). Pixels darker than this become black.
      * @return Monochrome bitmap
      */
-    private Bitmap convertToMonochrome(Bitmap bitmap) {
+    private Bitmap convertToMonochrome(Bitmap bitmap, int threshold) {
         int width = bitmap.getWidth();
         int height = bitmap.getHeight();
 
@@ -476,11 +505,11 @@ public class RNBluetoothEscposPrinterModule extends ReactContextBaseJavaModule
                 int green = (pixel >> 8) & 0xFF;
                 int blue = pixel & 0xFF;
 
-                // Calculate grayscale value
+                // Calculate grayscale value using standard luminance formula
                 int gray = (int) (0.299 * red + 0.587 * green + 0.114 * blue);
 
                 // Apply threshold (dithering could be added here for better quality)
-                int bw = gray < 128 ? 0 : 255;
+                int bw = gray < threshold ? 0 : 255;
 
                 // Set pixel to black or white
                 int monoPixel = (0xFF << 24) | (bw << 16) | (bw << 8) | bw;

@@ -117,9 +117,17 @@ await BluetoothTscPrinter.printLabel({
 ```javascript
 // base64Image should be without schema prefix (no "data:image/png;base64,")
 await BluetoothEscposPrinter.printPicZPL(base64Image, {
-  width: 400,  // resize image to 400 dots width
-  x: 50,       // X position on label
-  y: 100       // Y position on label
+  width: 550,         // resize image to 550 dots width (for 2.84" @ 203 DPI)
+  x: 0,               // X position on label (default: 0)
+  y: 0,               // Y position on label (default: 0)
+  threshold: 128,     // Black/white threshold 0-255 (default: 128)
+  topPadding: 10,     // Top margin in dots (default: 0)
+  bottomPadding: 10   // Bottom margin in dots (default: 0)
+});
+
+// Simple usage (only specify width, label length auto-calculated)
+await BluetoothEscposPrinter.printPicZPL(base64Image, {
+  width: 550
 });
 ```
 
@@ -135,4 +143,7 @@ await BluetoothEscposPrinter.printPicZPL(base64Image, {
   - Automatically converts images to monochrome (black & white)
   - Uses ZPL ^GFA command for graphic printing
   - Designed for Zebra thermal printers
-  - Image quality depends on monochrome conversion threshold (default: 128)
+  - **Label length auto-calculated** from image height + padding (uses ^LL command)
+  - Image quality depends on monochrome conversion threshold (default: 128, adjustable 0-255)
+  - Recommended width for 2.84" printer @ 203 DPI: 550-560 dots
+  - Recommended width for 2.84" printer @ 300 DPI: 820-840 dots
